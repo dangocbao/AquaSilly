@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Aquarium — Opening Ritual</title>
+<style>
+  /* ===== STYLING =====
+     Deep water gradient background and a soft italic title. */
+  body {
+    margin: 0;
+    overflow: hidden;
+    /* Soft warm gradient: pale top (sunlight) to deeper teal below (water depth) */
+    background: linear-gradient(180deg, #ffeaa3 0%, #ffd97a 8%, #b8e6d4 35%, #6db8b8 70%, #3d7d8a 100%);
+    font-family: Georgia, serif;
+    color: #2d4a52;
+    cursor: none; /* hide the real cursor — we draw our own */
+  }
+
+  canvas {
+    display: block;
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+
+  #title {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 3rem;
+    font-style: italic;
+    letter-spacing: 0.2em;
+    color: #2d4a52;      /* deep cartoon teal, reads on the warm bg */
+    opacity: 0;
+    transition: opacity 1.2s ease-in-out;
+    pointer-events: none;
+    text-align: center;
+    text-shadow: 0 2px 0 rgba(255, 255, 255, 0.4);
+  }
+
+  #title.visible { opacity: 1; }
+
+  #start-overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(180deg, #ffeaa3 0%, #b8e6d4 60%, #6db8b8 100%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+    cursor: pointer;
+    transition: opacity 0.8s ease-in-out;
+    font-family: Georgia, serif;
+    color: #2d4a52;
+  }
+
+  #start-overlay.hidden {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  #start-overlay .start-title {
+    font-size: 3.5rem;
+    font-style: italic;
+    letter-spacing: 0.15em;
+    margin-bottom: 1.5rem;
+    text-shadow: 0 2px 0 rgba(255, 255, 255, 0.4);
+  }
+
+  #start-overlay .start-hint {
+    font-size: 1.1rem;
+    font-style: italic;
+    letter-spacing: 0.1em;
+    opacity: 0.7;
+    animation: gentle-pulse 2.4s ease-in-out infinite;
+  }
+
+  @keyframes gentle-pulse {
+    0%, 100% { opacity: 0.5; }
+    50%      { opacity: 0.9; }
+  }
+
+  #hr-display {
+    position: absolute;
+    top: 24px;
+    right: 32px;
+    color: #d97757;
+    font-family: Georgia, serif;
+    font-style: italic;
+    font-size: 1rem;
+    letter-spacing: 0.05em;
+    pointer-events: none;
+    z-index: 10;
+    text-align: right;
+    line-height: 1.4;
+    transition: opacity 0.6s ease-in-out;
+    opacity: 0;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+  }
+
+  #hr-display.visible { opacity: 1; }
+
+  #hr-display .number {
+    font-size: 2.4rem;
+    font-style: normal;
+    font-weight: bold;
+    color: #c44d3a;
+    display: block;
+    line-height: 1;
+  }
+
+  #hr-display .label {
+    font-size: 0.7rem;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    opacity: 0.85;
+  }
+</style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="title">breathe</div>
+  <div id="hr-display">
+    <span class="number" id="hr-number">--</span>
+    <span class="label">bpm</span>
+  </div>
+  <div id="start-overlay">
+    <div class="start-title">aquarium</div>
+    <div class="start-hint">click anywhere to begin</div>
+  </div>
+
+<script>
+/* =====================================================
+   AQUARIUM — full team integration
+   =====================================================
+   Sections:
+     1. SHARED STATE (gaze + heart rate)
+     2. CANVAS SETUP
+     3. CURSOR WIRING (fallback when no bridge)
+     3b. SEETRUE + EMOTIBIT WIRING (via bridge.py)
+     4. KNOBS (timing, color)
+     5. THE 4-DOT OPENING RITUAL
+     6. RENDER LOOP
+     6b. WATER WORLD (Girl D)
+     7. THE CREATURES & LIFE (Girl B & C)
+     8. KICKOFF
+*/
+
+
+/* ----- 1. SHARED STATE ----- */
+// gaze: read by fish + water. Default to screen center until input arrives.
+let gaze = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+// heart rate: read by water turbulence. Default = average resting.
+let currentHeartRate = 75;
+
+
+/* ----- 2. CANVAS SETUP ----- */
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+window.addEventListener('resize', () => {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+});
+
+
+/* ----- 3. CURSOR WIRING (fallback) ----- */
+window.addEventListener('mousemove', (e) => {
+  gaze.x = e.clientX;
+  gaze.y = e.clientY;
+});
+
+
+/* ----- 3b. SEETRUE + EMOTIBIT WIRING -----
+   Real data mode: gaze from SeeTrue glasses, HR from EmotiBit.
+   Cursor still works as fallback if bridge is down. */
+try {
+  const ws = new WebSocket('ws://localhost:8765');
+  ws.addEventListener('open',  () => console.log('✓ Bridge connected — real data mode'));
+  ws.addEventListener('error', () => console.log('No bridge — falling back to cursor'));
+  ws.addEventListener('message', (event) => {
+    const data = JSON.parse(event.data);
+
+    // Real gaze from SeeTrue glasses
+    gaze.x = data.nx * window.innerWidth;
+    gaze.y = data.ny * window.innerHeight;
+
+    if (data.heart_rate) {
+      currentHeartRate = data.heart_rate;
+      const hrEl = document.getElementById('hr-number');
+      if (hrEl) hrEl.textContent = Math.round(data.heart_rate);
+    }
+  });
+} catch (e) { /* ignore — cursor still works */ }
+
+
+/* ----- 4. KNOBS ----- */
+const TITLE_HOLD_MS        = 2000;
+const TITLE_FADE_OUT_MS    = 1000;
+const INSTRUCTION_HOLD_MS  = 2400;
+
+const DOT_FADE_IN_MS   = 400;
+const DOT_HOLD_MS      = 1200;
+const DOT_FADE_OUT_MS  = 400;
+const DOT_GAP_MS       = 200;
+
+const DOT_COLOR = '239, 68, 68';   // red — visually matches SeeTrue overlay
+
+const INSET = 60;
+const dotPositions = [
+  { x: INSET, y: INSET },
+  { x: canvas.width - INSET, y: INSET },
+  { x: canvas.width - INSET, y: canvas.height - INSET },
+  { x: INSET, y: canvas.height - INSET },
+];
+
+
+/* ----- 5. THE 4-DOT OPENING RITUAL ----- */
+let phase = 'opening';
+const activeDots = [];
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function runOpening() {
+  const title = document.getElementById('title');
+
+  // Step 1: "breathe"
+  title.textContent = 'breathe';
+  title.classList.add('visible');
+  await sleep(TITLE_HOLD_MS);
+  title.classList.remove('visible');
+  await sleep(TITLE_FADE_OUT_MS);
+
+  // Step 2: instruction
+  title.textContent = 'follow each dot with your eyes';
+  title.classList.add('visible');
+  await sleep(INSTRUCTION_HOLD_MS);
+  title.classList.remove('visible');
+  await sleep(TITLE_FADE_OUT_MS);
+
+  // Step 3: four dots
+  for (const pos of dotPositions) {
+    await showDot(pos);
+    await sleep(DOT_GAP_MS);
+  }
+
+  // Step 4: hand off
+  startAquarium();
+}
+
+async function showDot(pos) {
+  const dot = { x: pos.x, y: pos.y, startTime: Date.now() };
+  activeDots.push(dot);
+  await sleep(DOT_FADE_IN_MS + DOT_HOLD_MS + DOT_FADE_OUT_MS);
+  activeDots.splice(activeDots.indexOf(dot), 1);
+}
+
+
+/* ----- 6. RENDER LOOP ----- */
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  drawWater();                                 // Girl D's layer (bottom)
+  for (const dot of activeDots) drawDot(dot);  // calibration dots
+  if (phase === 'aquarium') drawAquarium();    // Girl B & C's fish
+  drawGazeMarker();                            // gaze indicator (top)
+
+  requestAnimationFrame(render);
+}
+
+
+/* ----- 6b. WATER WORLD (cartoon style) ----- */
+let waterTime = 0;
+let bubbles = [];
+let sparkles = [];
+
+function drawWater() {
+  // Heart-rate-driven energy: 60 bpm = calm, 100+ bpm = bouncy
+  let hr_clamped = Math.max(60, Math.min(currentHeartRate, 150));
+  let turbulence = (hr_clamped - 60) / 40.0;
+  waterTime += 0.015 + (turbulence * 0.03);
+
+  // Spawn bubbles (more when turbulent)
+  if (Math.random() < (0.04 + turbulence * 0.04)) {
+    bubbles.push({
+      x: Math.random() * canvas.width,
+      y: canvas.height + 20,
+      radius: Math.random() * 8 + 6,        // bigger, chunkier cartoon bubbles
+      speedY: Math.random() * 0.8 + 0.6,    // slower, more floaty
+      wobbleSpeed: Math.random() * 0.04 + 0.02,
+      time: Math.random() * 100,
+      wobbleAmount: Math.random() * 25 + 15,
+    });
+  }
+
+  // Spawn sparkles occasionally (the magic dust feel)
+  if (Math.random() < 0.03) {
+    sparkles.push({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height * 0.8,
+      size: Math.random() * 3 + 2,
+      life: 0,
+      maxLife: Math.random() * 80 + 60,
+      twinkle: Math.random() * Math.PI * 2,
+    });
+  }
+
+  // Draw a hand-drawn-style wave layer
+  function drawCartoonWave(amp, freq, phaseShift, fillColor, strokeColor, baseY) {
+    ctx.beginPath();
+    ctx.moveTo(-20, canvas.height + 50);
+    for (let x = -20; x <= canvas.width + 20; x += 12) {
+      let y = baseY +
+              Math.sin(x * freq + waterTime * phaseShift) * amp +
+              Math.sin(x * freq * 0.5 + waterTime * phaseShift * 0.7) * (amp * 0.3);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(canvas.width + 20, canvas.height + 50);
+    ctx.closePath();
+    ctx.fillStyle = fillColor;
+    ctx.fill();
+
+    // Cartoon outline on the top edge of the wave
+    ctx.beginPath();
+    for (let x = -20; x <= canvas.width + 20; x += 12) {
+      let y = baseY +
+              Math.sin(x * freq + waterTime * phaseShift) * amp +
+              Math.sin(x * freq * 0.5 + waterTime * phaseShift * 0.7) * (amp * 0.3);
+      if (x === -20) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = strokeColor;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+  }
+
+  let amp_boost = turbulence * 20;
+
+  // Wave layer 1: soft pale teal — the back wave
+  drawCartoonWave(
+    35 + amp_boost,
+    0.004,
+    1.0,
+    'rgba(184, 230, 212, 0.6)',
+    'rgba(45, 95, 100, 0.25)',
+    canvas.height * 0.55
+  );
+
+  // Wave layer 2: medium teal — middle
+  drawCartoonWave(
+    45 + amp_boost * 1.2,
+    0.005,
+    1.4,
+    'rgba(109, 184, 184, 0.7)',
+    'rgba(45, 95, 100, 0.4)',
+    canvas.height * 0.7
+  );
+
+  // Wave layer 3: deep teal — front
+  drawCartoonWave(
+    55 + amp_boost * 1.5,
+    0.006,
+    2.0,
+    'rgba(75, 135, 145, 0.85)',
+    'rgba(45, 75, 82, 0.6)',
+    canvas.height * 0.85
+  );
+
+  // Cartoon bubbles: white circles with thick teal outlines
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    let b = bubbles[i];
+    b.y -= b.speedY * (1.0 + turbulence * 0.5);
+    b.time += b.wobbleSpeed;
+    let currX = b.x + Math.sin(b.time) * b.wobbleAmount;
+
+    // White fill
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.beginPath();
+    ctx.arc(currX, b.y, b.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Thick cartoon outline
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(45, 95, 100, 0.5)';
+    ctx.stroke();
+
+    // Highlight glint (top-left)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.beginPath();
+    ctx.arc(currX - b.radius * 0.35, b.y - b.radius * 0.35, b.radius * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (b.y < -30) bubbles.splice(i, 1);
+  }
+
+  // Sparkles: little 4-point stars, twinkling
+  for (let i = sparkles.length - 1; i >= 0; i--) {
+    let s = sparkles[i];
+    s.life++;
+    let lifePct = s.life / s.maxLife;
+    let alpha = lifePct < 0.2
+      ? lifePct / 0.2
+      : lifePct > 0.8
+        ? (1 - lifePct) / 0.2
+        : 1;
+    let twinkle = (Math.sin(s.life * 0.15 + s.twinkle) * 0.3 + 0.7);
+    let size = s.size * twinkle;
+
+    ctx.strokeStyle = `rgba(255, 240, 180, ${alpha * 0.85})`;
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(s.x - size * 2, s.y);
+    ctx.lineTo(s.x + size * 2, s.y);
+    ctx.moveTo(s.x, s.y - size * 2);
+    ctx.lineTo(s.x, s.y + size * 2);
+    ctx.stroke();
+
+    if (s.life > s.maxLife) sparkles.splice(i, 1);
+  }
+}
+
+function drawDot(dot) {
+  const elapsed = Date.now() - dot.startTime;
+  let opacity;
+  if (elapsed < DOT_FADE_IN_MS) {
+    opacity = elapsed / DOT_FADE_IN_MS;
+  } else if (elapsed < DOT_FADE_IN_MS + DOT_HOLD_MS) {
+    opacity = 1;
+  } else {
+    opacity = 1 - (elapsed - DOT_FADE_IN_MS - DOT_HOLD_MS) / DOT_FADE_OUT_MS;
+  }
+  opacity = Math.max(0, Math.min(1, opacity));
+
+  const pulse = Math.sin(elapsed / 180) * 0.15 + 0.9;
+
+  // Soft outer glow (warm against the cartoon palette)
+  const glow = ctx.createRadialGradient(dot.x, dot.y, 0, dot.x, dot.y, 60);
+  glow.addColorStop(0, `rgba(${DOT_COLOR}, ${opacity * 0.45})`);
+  glow.addColorStop(1, `rgba(${DOT_COLOR}, 0)`);
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(dot.x, dot.y, 60, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bright red core
+  ctx.fillStyle = `rgba(${DOT_COLOR}, ${opacity})`;
+  ctx.beginPath();
+  ctx.arc(dot.x, dot.y, 10 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cartoon outline on the dot itself
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = `rgba(150, 30, 30, ${opacity * 0.7})`;
+  ctx.stroke();
+}
+
+function drawGazeMarker() {
+  // Gentle pulsing glow — 1Hz breath cycle so it feels alive
+  const t = Date.now() / 1000;
+  const pulse = Math.sin(t * 2 * Math.PI) * 0.15 + 1.0;   // 0.85 → 1.15
+
+  // Soft warm halo
+  const haloRadius = 14 * pulse;
+  const halo = ctx.createRadialGradient(gaze.x, gaze.y, 0, gaze.x, gaze.y, haloRadius);
+  halo.addColorStop(0, `rgba(${DOT_COLOR}, 0.4)`);
+  halo.addColorStop(1, `rgba(${DOT_COLOR}, 0)`);
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(gaze.x, gaze.y, haloRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Solid core dot
+  ctx.fillStyle = `rgba(${DOT_COLOR}, 0.85)`;
+  ctx.beginPath();
+  ctx.arc(gaze.x, gaze.y, 5 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cartoon outline
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(150, 30, 30, 0.6)';
+  ctx.stroke();
+}
+
+
+/* ----- 7. THE CREATURES & LIFE ----- */
+
+// Fish growth: takes a stage every X ms. With 5 stages, total growth ≈ 4×800 = 3.2s
+// (slow enough that growing feels meditative, not a race)
+const GROWTH_RATE = 800;
+
+// Fish only spawn when gaze moves at least this far AND cooldown has elapsed.
+// This stops swarms of fish from eye-tracking jitter.
+const SPAWN_COOLDOWN = 900;        // was 200 — now ~1 fish per second max
+const SPAWN_TRIGGER_DIST = 80;     // was 20 — must move 80px to spawn a new fish
+
+// How long a swimming-away fish takes to fade out
+const FADE_OUT_MS = 1500;
+
+// How wiggly a fish gets when alarmed (swimming away)
+const WIGGLE_INTENSITY = 4;
+
+// How much a fish gently bobs while alive (idle motion)
+const IDLE_BOB_AMOUNT = 4;
+
+// How fast the fish flips between its two animation frames (ms per frame)
+const ANIM_FRAME_MS = 350;
+
+// Load fish images: 3 species × 3 stages × 2 animation frames = 18 images.
+// Naming: {species}_{stage}_{variant}.png
+//   species: 1 = orange, 2 = teal, 3 = purple
+//   stage:   1 = baby, 2 = medium, 3 = grown
+//   variant: 1 or 2 (two animation frames per stage)
+const NUM_SPECIES = 3;
+const NUM_STAGES  = 3;
+const NUM_VARIANTS = 2;
+
+// fishAssets[species][stage] = [frame1, frame2]
+let fishAssets = [];
+let baseSize = window.innerWidth / 8;   // baby fish ≈ 1/8 of screen width
+
+for (let s = 0; s < NUM_SPECIES; s++) {
+  fishAssets.push([]);
+  for (let stage = 0; stage < NUM_STAGES; stage++) {
+    let frames = [];
+    // Each stage gets a size — bigger as fish grows
+    let size = baseSize * (1.0 + stage * 0.7);   // baby ≈ 1×, grown ≈ 2.4×
+    for (let v = 0; v < NUM_VARIANTS; v++) {
+      let img = new Image();
+      img.src = `assets/${s + 1}.${stage + 1}.${v + 1}.png`;
+      img.targetWidth  = size;
+      img.targetHeight = size * (2 / 3);   // images are wider than tall
+      frames.push(img);
+    }
+    fishAssets[s].push(frames);
+  }
+}
+
+class Fish {
+  constructor(x, y, allAssets) {
+    this.x = x;
+    this.y = y;
+    // Pick a random species — sticks for life
+    this.species = Math.floor(Math.random() * NUM_SPECIES);
+    this.assets = allAssets[this.species];   // [stage][frames]
+    this.stage = 0;
+    this.bornAt = Date.now();
+    this.lastGrowthTime = Date.now();
+    this.lastGrowthPulse = 0;
+    this.isSwimmingAway = false;
+    this.swimAwayStartedAt = 0;
+    this.velocity = Math.floor(Math.random() * 3) + 2;
+    this.direction = Math.random() > 0.5 ? 1 : -1;
+    this.bobPhase = Math.random() * Math.PI * 2;
+    this.opacity = 0;
+    // Each fish has its own animation phase so they don't all flap together
+    this.animPhase = Math.random() * ANIM_FRAME_MS * 2;
+  }
+
+  currentImage() {
+    let now = Date.now();
+    let frames = this.assets[this.stage];
+    if (!frames) return null;
+    // Alternate between variant 0 and 1
+    let frameIdx = Math.floor((now + this.animPhase) / ANIM_FRAME_MS) % NUM_VARIANTS;
+    return frames[frameIdx];
+  }
+
+  update(gazePos) {
+    let now = Date.now();
+    let img = this.currentImage();
+    if (!img) return;
+
+    // Fade in over the first 600ms
+    let age = now - this.bornAt;
+    this.opacity = Math.min(1, age / 600);
+
+    let w = img.targetWidth;
+    let h = img.targetHeight;
+
+    // Hitbox uses the current frame's size
+    let isInside = (gazePos.x >= this.x - w/2 && gazePos.x <= this.x + w/2 &&
+                    gazePos.y >= this.y - h/2 && gazePos.y <= this.y + h/2);
+
+    if (!isInside && !this.isSwimmingAway) {
+      this.isSwimmingAway = true;
+      this.swimAwayStartedAt = now;
+      if (typeof playWhoosh === 'function') playWhoosh();   // 🔊
+    }
+
+    if (!this.isSwimmingAway) {
+      // Growing: advance through stages while being looked at
+      if (this.stage < NUM_STAGES - 1) {
+        if (now - this.lastGrowthTime > GROWTH_RATE) {
+          this.stage++;
+          this.lastGrowthTime = now;
+          this.lastGrowthPulse = now;
+          if (typeof playDing === 'function') playDing(this.stage);   // 🔊
+        }
+      }
+    } else {
+      // Swimming away
+      this.x -= this.velocity * this.direction;
+      let fadePct = Math.min(1, (now - this.swimAwayStartedAt) / FADE_OUT_MS);
+      this.opacity = Math.max(0, 1 - fadePct);
+    }
+  }
+
+  draw(ctx) {
+    let img = this.currentImage();
+    if (!img || !img.complete) return;
+    if (this.opacity <= 0) return;
+
+    let now = Date.now();
+
+    // Idle bob: gentle up-down wave while alive
+    let bob = Math.sin((now / 600) + this.bobPhase) * IDLE_BOB_AMOUNT;
+
+    // Tail wiggle when swimming away
+    let wiggle = this.isSwimmingAway
+      ? (Math.random() * WIGGLE_INTENSITY * 2 - WIGGLE_INTENSITY)
+      : 0;
+
+    // "Happy bounce" when fish just grew a stage
+    let growBounce = 1.0;
+    if (this.lastGrowthPulse > 0) {
+      let timeSincePulse = now - this.lastGrowthPulse;
+      if (timeSincePulse < 400) {
+        let t = timeSincePulse / 400;
+        growBounce = 1.0 + Math.sin(t * Math.PI) * 0.12;
+      }
+    }
+
+    ctx.save();
+    ctx.globalAlpha = this.opacity;
+    ctx.translate(this.x, this.y + bob + wiggle);
+    ctx.scale(growBounce, growBounce);
+    if (this.direction === 1) ctx.scale(-1, 1);
+    ctx.drawImage(
+      img,
+      -img.targetWidth / 2,
+      -img.targetHeight / 2,
+      img.targetWidth,
+      img.targetHeight
+    );
+    ctx.restore();
+  }
+
+  isDone() {
+    if (this.isSwimmingAway && this.opacity <= 0) return true;
+    if (this.x > window.innerWidth + 200 || this.x < -200) return true;
+    return false;
+  }
+}
+
+let activeFishes = [];
+let lastSpawnPos = {x: 0, y: 0};
+let lastSpawnTime = 0;
+let currentHoverFish = null;
+
+function startAquarium() {
+  phase = 'aquarium';
+  console.log('Aquarium started.');
+  // Reveal the heart rate display
+  const hrDisplay = document.getElementById('hr-display');
+  if (hrDisplay) hrDisplay.classList.add('visible');
+}
+
+function drawAquarium() {
+  let now = Date.now();
+
+  // Hover detection — if your gaze leaves the current fish, it starts to flee
+  if (currentHoverFish) {
+    let img = currentHoverFish.currentImage();
+    if (img) {
+      let w = img.targetWidth;
+      let h = img.targetHeight;
+      let isInside = (gaze.x >= currentHoverFish.x - w/2 && gaze.x <= currentHoverFish.x + w/2 &&
+                      gaze.y >= currentHoverFish.y - h/2 && gaze.y <= currentHoverFish.y + h/2);
+      if (!isInside) {
+        currentHoverFish = null;
+      }
+    }
+  }
+
+  // Spawning: only when gaze moves enough AND cooldown has elapsed
+  let dx = gaze.x - lastSpawnPos.x;
+  let dy = gaze.y - lastSpawnPos.y;
+  let dist = Math.sqrt(dx*dx + dy*dy);
+  let timeSinceSpawn = now - lastSpawnTime;
+
+  if (!currentHoverFish && dist > SPAWN_TRIGGER_DIST && timeSinceSpawn > SPAWN_COOLDOWN) {
+    let newFish = new Fish(gaze.x, gaze.y, fishAssets);
+    activeFishes.push(newFish);
+    currentHoverFish = newFish;
+    lastSpawnPos = { x: gaze.x, y: gaze.y };
+    lastSpawnTime = now;
+    playPlop();   // 🔊 fish born sound
+  }
+
+  for (let i = activeFishes.length - 1; i >= 0; i--) {
+    let f = activeFishes[i];
+    f.update(gaze);
+    f.draw(ctx);
+    if (f.isDone()) activeFishes.splice(i, 1);
+  }
+}
+
+
+/* ----- 7c. SOUND SYSTEM -----
+   Web Audio API. Sounds are synthesized on the fly — no audio files needed.
+   - "plop"  when a fish is born  (water-drop bloop)
+   - "ding"  when a fish grows a stage  (gentle bell chime)
+   - "whoosh" when a fish swims away (soft noise sweep)
+   - heartbeat: ambient pulse synced to currentHeartRate */
+
+let audioCtx = null;
+let masterGain = null;
+let heartbeatTimer = null;
+let lastHeartbeatAt = 0;
+
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.5;     // overall volume (0.0–1.0)
+  masterGain.connect(audioCtx.destination);
+  // Start the heartbeat loop
+  heartbeatLoop();
+}
+
+// "plop" — water-drop bubble pop when fish appears
+function playPlop() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  // Pitch sweeps DOWN — that's what makes it sound like a "bloop"
+  osc.frequency.setValueAtTime(800, t);
+  osc.frequency.exponentialRampToValueAtTime(180, t + 0.18);
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(0.35, t + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+  osc.connect(gain).connect(masterGain);
+  osc.start(t);
+  osc.stop(t + 0.25);
+}
+
+// "ding" — gentle bell when fish grows a stage
+function playDing(stage) {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  // Higher pitch for higher growth stages (climbing scale)
+  const baseFreq = [880, 1100, 1320][stage] || 1320;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.value = baseFreq;
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(0.18, t + 0.005);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+  osc.connect(gain).connect(masterGain);
+  osc.start(t);
+  osc.stop(t + 0.62);
+}
+
+// "whoosh" — soft noise sweep when fish swims away
+function playWhoosh() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  // Generate ~0.4s of white noise
+  const bufLen = audioCtx.sampleRate * 0.4;
+  const buf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < bufLen; i++) data[i] = (Math.random() * 2 - 1) * 0.5;
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  // Filter it through a sweeping band-pass for "whoosh"
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(2000, t);
+  filter.frequency.exponentialRampToValueAtTime(400, t + 0.4);
+  filter.Q.value = 1.5;
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(0.15, t + 0.05);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+  src.connect(filter).connect(gain).connect(masterGain);
+  src.start(t);
+  src.stop(t + 0.42);
+}
+
+// "thump" — soft heartbeat beat
+function playHeartbeat() {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  // Each beat is a quick low frequency thud
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(80, t);
+  osc.frequency.exponentialRampToValueAtTime(40, t + 0.12);
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(0.25, t + 0.005);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+  osc.connect(gain).connect(masterGain);
+  osc.start(t);
+  osc.stop(t + 0.2);
+}
+
+// Heartbeat scheduler — fires every (60 / bpm) seconds based on live HR
+function heartbeatLoop() {
+  const now = Date.now();
+  const interval = 60000 / Math.max(40, Math.min(currentHeartRate, 180));
+  if (now - lastHeartbeatAt >= interval) {
+    playHeartbeat();
+    lastHeartbeatAt = now;
+  }
+  // Re-check every 50ms — handles BPM changes gracefully
+  setTimeout(heartbeatLoop, 50);
+}
+
+
+/* ----- 8. KICKOFF (click-gated for audio autoplay) ----- */
+render();   // start drawing immediately so the start screen has bg motion
+
+document.getElementById('start-overlay').addEventListener('click', () => {
+  initAudio();
+  document.getElementById('start-overlay').classList.add('hidden');
+  // Slight delay so the fade-out animates before opening begins
+  setTimeout(() => runOpening(), 600);
+}, { once: true });
+</script>
+</body>
+</html>

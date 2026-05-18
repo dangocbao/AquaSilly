@@ -1,0 +1,4 @@
+pyzmq
+websockets
+opencv-python
+numpy
